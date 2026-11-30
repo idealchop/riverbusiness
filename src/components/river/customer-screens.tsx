@@ -188,14 +188,14 @@ function carryLine(payment: Payment) {
 }
 
 export function CustomerBilling() {
-  const { payments, user, loading } = useCustomerWater();
+  const { payments, user, loading, deliveries } = useCustomerWater();
   const { toast } = useToast();
   if (loading || !user) return <CustomerHomeSkeleton />;
   const rows = payments || [];
 
   async function viewInvoice(payment: Payment) {
     try {
-      await generateInvoicePDF({ user: user!, invoice: payment });
+      await generateInvoicePDF({ user: user!, invoice: payment, deliveries: deliveries || [] });
     } catch {
       toast({ variant: 'destructive', title: 'Could not open the invoice' });
     }

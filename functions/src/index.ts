@@ -12,9 +12,10 @@ import { billingRangeFromPeriodLabel, billingWindowForRun, formatManilaDate, man
 initializeApp();
 
 import { onObjectFinalized } from "firebase-functions/v2/storage";
-import { onDocumentUpdated, onDocumentCreated } from "firebase-functions/v2/firestore";
+import { onDocumentUpdated, onDocumentCreated, onDocumentCreatedWithAuthContext } from "firebase-functions/v2/firestore";
 import type { Delivery, RefillRequest, SanitationVisit, ComplianceReport, Transaction, ManualReceiptRequest, HRLeaveRequest } from './types';
 import { assignFunctionExports, getDb, isDevFunctionsCodebase, withDatabase } from "./function-runtime";
+import { buildStatement, invoiceForPeriod, type StatementInvoiceInput } from './statement';
 import {
     sendEmail, 
     getDeliveryStatusTemplate, 
@@ -27,7 +28,9 @@ import {
     getEmployeePayslipTemplate,
     getLeaveStatusTemplate,
     getStationRefillNoticeTemplate,
-    formatPeso
+    formatPeso,
+    getNewInvoiceTemplate,
+    getUpdatedStatementTemplate,
 } from './email';
 import { APP_PATHS, appUrl } from './app-links';
 import { syncUserWorkspaceClaim, createWorkspaceFileUpload, finalizeWorkspaceFileUpload } from './workspace-files';
@@ -174,7 +177,9 @@ export async function generateSOAPDF(
     deliveries: Delivery[], 
     sanitation: SanitationVisit[], 
     compliance: ComplianceReport[],
-    transactions?: Transaction[]
+    transactions?: Transaction[],
+    invoice?: StatementInvoiceInput | null,
+    options: { updated?: boolean } = {},
 ): Promise<Buffer> {
     return new Promise(async (resolve, reject) => {
         const doc = new PDFDocument({ margin: 40 });
@@ -195,7 +200,7 @@ export async function generateSOAPDF(
 
         // Left Side Header Text
         doc.fillColor('#ffffff').fontSize(22).font('Helvetica-Bold').text('River Philippines', margin, 45);
-        doc.fontSize(14).text('Statement of Account', margin, 72);
+        doc.fontSize(14).text(options.updated ? 'Statement of Account (Updated)' : 'Statement of Account', margin, 72);
         doc.fontSize(10).font('Helvetica').text(`Plan: ${user.plan?.name || 'N/A'}`, margin, 92);
         
         // Right Side Banner Metadata
@@ -307,38 +312,51 @@ export async function generateSOAPDF(
             drawTable('Water Quality & Station Compliance', ['Report Name', 'Period', 'Status'], compRows);
         }
 
-        if (deliveries.length > 0) {
-            let totalQty = 0; let totalLiters = 0; let totalAmount = 0;
-            const sortedDeliveries = [...deliveries].sort((a, b) => toSafeDate(a.date).getTime() - toSafeDate(b.date).getTime());
-            
-            const refillRows = sortedDeliveries.map(d => {
-                const qty = d.volumeContainers || 0;
-                const liters = d.liters || (qty * LITER_RATIO);
-                const amount = d.amount || (liters * pricePerLiter);
-                totalQty += qty; totalLiters += liters; totalAmount += amount;
-                return [
-                    d.id, 
-                    formatManilaDate(d.date, 'medium'), 
-                    qty, 
-                    `P${pricePerContainer.toFixed(2)}`, 
-                    `${liters.toFixed(1)}L`, 
-                    `P${amount.toFixed(2)}`, 
-                    d.status
-                ];
-            });
+        const statement = buildStatement({
+            deliveries,
+            invoice: invoice || null,
+            pricePerLiter,
+            isConsumptionBased: user.plan?.isConsumptionBased !== false,
+        });
+        const money = (n: number) => `${Number(n) < 0 ? '-' : ''}P ${Math.abs(Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+        if (statement.rows.length > 0) {
+            const refillRows = statement.rows.map(row => [
+                row.delivery.id || '',
+                formatManilaDate(row.delivery.date, 'medium'),
+                row.containers,
+                `P${pricePerContainer.toFixed(2)}`,
+                `${row.liters.toFixed(1)}L`,
+                money(row.amount),
+                row.delivery.status || '',
+            ]);
             drawTable('Water Refill Logs', ['Ref ID', 'Date', 'Qty', 'Price/Unit', 'Volume', 'Amount', 'Status'], refillRows);
 
             if (doc.y > 650) doc.addPage();
-            
-            const finalY = doc.y;
-            doc.fontSize(10).font('Helvetica-Bold').text('TOTAL CONSUMPTION:', margin + 150, finalY);
-            doc.text(totalQty.toString(), margin + 280, finalY);
-            doc.text(`${totalLiters.toFixed(1)} L`, margin + 360, finalY);
-            doc.text(`P ${totalAmount.toLocaleString(undefined, {minimumFractionDigits: 2})}`, margin + 440, finalY);
 
-            const vatAmount = totalAmount * (12/112);
+            const finalY = doc.y;
+            doc.fontSize(10).font('Helvetica-Bold').fillColor('#000000').text('TOTAL CONSUMPTION:', margin + 150, finalY);
+            doc.text(statement.containers.toString(), margin + 280, finalY);
+            doc.text(`${statement.liters.toFixed(1)} L`, margin + 360, finalY);
+            doc.text(money(statement.waterTotal), margin + 440, finalY);
+            doc.moveDown(1);
+        }
+
+        // Statement summary: water plus every invoice line, totalling the invoice amount.
+        if (invoice) {
+            const summaryRows = statement.lines.map(line => [line.label, money(line.amount)]);
+            drawTable('Statement Summary', ['Description', 'Amount'], summaryRows);
+            if (doc.y > 680) doc.addPage();
+            const totalY = doc.y;
+            doc.fontSize(12).font('Helvetica-Bold').fillColor('#000000').text('TOTAL AMOUNT DUE:', margin + 150, totalY);
+            doc.text(money(statement.total), margin + 340, totalY, { width: 190, align: 'right' });
+
+            const vatAmount = statement.total * (12/112);
             doc.moveDown(1.5).fontSize(8).font('Helvetica-Oblique').fillColor('#666666');
-            doc.text(`VAT (12% Included): P ${vatAmount.toLocaleString(undefined, {minimumFractionDigits: 3, maximumFractionDigits: 3})}`, 0, doc.y, { align: 'right', width: 530 });
+            doc.text(`VAT (12% Included): P ${vatAmount.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}`, margin, doc.y, { align: 'right', width: 530 });
+            if (invoice?.id) {
+                doc.text(`Reference: ${invoice.id}`, margin, doc.y + 2, { align: 'right', width: 530 });
+            }
         }
 
         doc.end();
@@ -636,13 +654,28 @@ const onpaymentremindercreate = onDocumentCreated(withDatabase({
     }
 
     const pricePerLiter = user.plan?.price || 0;
-    const totalAmount = deliveries.reduce((sum, d) => sum + (d.amount || (d.volumeContainers * LITER_RATIO * pricePerLiter)), 0);
+    // A single period bills from its invoice (deliveries + adjustments); full history has no one invoice.
+    let periodInvoice: (StatementInvoiceInput & { id: string }) | null = null;
+    if (selectedPeriod && selectedPeriod !== 'full') {
+        const paymentsSnap = await db.collection('users').doc(userId).collection('payments').get();
+        periodInvoice = invoiceForPeriod(
+            paymentsSnap.docs.map((d) => ({ ...(d.data() as StatementInvoiceInput & { status?: string }), id: d.id })),
+            billingPeriodLabel,
+        );
+    }
+    const statement = buildStatement({
+        deliveries,
+        invoice: periodInvoice,
+        pricePerLiter,
+        isConsumptionBased: user.plan?.isConsumptionBased !== false,
+    });
+    const totalAmount = statement.total;
 
-    const pdfBuffer = await generateSOAPDF(user, billingPeriodLabel, deliveries, sanitation, complianceReports, transactions);
+    const pdfBuffer = await generateSOAPDF(user, billingPeriodLabel, deliveries, sanitation, complianceReports, transactions, periodInvoice);
     const template = getPaymentReminderTemplate(user.businessName, totalAmount, billingPeriodLabel, {
-        deliveries: deliveries.length,
-        containers: deliveries.reduce((sum, d) => sum + (Number(d.volumeContainers) || 0), 0),
-        liters: deliveries.reduce((sum, d) => sum + (Number(d.liters) || (Number(d.volumeContainers) || 0) * LITER_RATIO), 0),
+        deliveries: statement.deliveryCount,
+        containers: statement.containers,
+        liters: statement.liters,
     });
     
     // Email Config - Financial Restriction
@@ -665,6 +698,148 @@ const onpaymentremindercreate = onDocumentCreated(withDatabase({
         logger.info(`Follow-up email with SOA successfully sent to ${targetEmails} for period ${selectedPeriod}. CC: ${ccList}. BCC: ${bccList}`);
     } catch (error) {
         logger.error(`Failed to send follow-up to ${targetEmails}`, error);
+    }
+});
+
+/**
+ * Rebuilds and emails the statement of account for ONE invoice from the
+ * invoice and deliveries as they are now. Used when deliveries change after the
+ * monthly statement went out. Same recipients, CC and BCC as the monthly job.
+ */
+export async function sendStatementForInvoice(userId: string, invoiceId: string, options: { updated?: boolean } = {}) {
+    const db = getDb();
+    const userRef = db.collection('users').doc(userId);
+    const [userSnap, invoiceSnap] = await Promise.all([userRef.get(), userRef.collection('payments').doc(invoiceId).get()]);
+    const user = userSnap.data();
+    if (!user) throw new Error(`User ${userId} not found.`);
+    if (!invoiceSnap.exists) throw new Error(`Invoice ${invoiceId} not found for ${userId}.`);
+    if (user.accountType === 'Branch') throw new Error('Branch statements are covered by the parent account.');
+    const invoice = { ...(invoiceSnap.data() as StatementInvoiceInput), id: invoiceSnap.id };
+
+    const period = invoice.billingPeriod || periodLabelFromText(invoice.description || '') || '';
+    const range = period ? billingRangeFromPeriodLabel(period) : null;
+    if (!period || !range) throw new Error(`Could not work out the billing period of ${invoiceId}.`);
+
+    const deliveriesSnap = await userRef.collection('deliveries')
+        .where('date', '>=', range.start.toISOString())
+        .where('date', '<=', range.end.toISOString())
+        .get();
+    const deliveries = deliveriesSnap.docs.map((d) => ({ ...(d.data() as Delivery), id: d.data().id || d.id }));
+
+    const statement = buildStatement({
+        deliveries,
+        invoice,
+        pricePerLiter: user.plan?.price || 0,
+        isConsumptionBased: user.plan?.isConsumptionBased !== false,
+    });
+    if (!statement.matchesInvoice) {
+        throw new Error(`Invoice ${invoiceId} is ${statement.invoiceAmount} but its deliveries and charges add up to ${statement.computedTotal}. Fix the invoice before sending.`);
+    }
+
+    const sanitationSnap = await userRef.collection('sanitationVisits')
+        .where('scheduledDate', '>=', range.start.toISOString())
+        .where('scheduledDate', '<=', range.end.toISOString())
+        .get();
+    const sanitation = sanitationSnap.docs.map((d) => d.data() as SanitationVisit);
+    let compliance: ComplianceReport[] = [];
+    if (user.assignedWaterStationId) {
+        const compSnap = await db.collection('waterStations').doc(user.assignedWaterStationId).collection('complianceReports').limit(5).get();
+        compliance = compSnap.docs.map((d) => d.data() as ComplianceReport);
+    }
+
+    const to = getRecipients(user);
+    if (to.length === 0) throw new Error(`No email address on ${userId}.`);
+    const cc = getFinancialCCList(user.clientId);
+    const bcc = getBCCList();
+
+    const pdfBuffer = await generateSOAPDF(user, period, deliveries, sanitation, compliance, undefined, invoice, { updated: options.updated });
+    const summary = { deliveries: statement.deliveryCount, containers: statement.containers, liters: statement.liters };
+    const template = options.updated
+        ? getUpdatedStatementTemplate(user.businessName, invoiceId, statement.total, period, summary, statement.lines)
+        : getNewInvoiceTemplate(user.businessName, invoiceId, statement.total, period, summary);
+
+    const info = await sendEmail({
+        to,
+        cc,
+        bcc,
+        subject: template.subject,
+        text: `${options.updated ? 'Updated statement' : 'Statement'} for ${period}. Amount due: ${formatPeso(statement.total)}. The PDF is attached. View billing: ${appUrl(APP_PATHS.billing)}`,
+        html: template.html,
+        attachments: [{
+            filename: `SOA_${String(user.businessName || 'River').replace(/\s/g, '_')}_${period.replace(/\s/g, '-')}${options.updated ? '_updated' : ''}.pdf`,
+            content: pdfBuffer,
+        }],
+    });
+
+    return {
+        to, cc, bcc,
+        subject: template.subject,
+        amount: statement.total,
+        deliveries: statement.deliveryCount,
+        containers: statement.containers,
+        liters: statement.liters,
+        messageId: info?.messageId || null,
+        accepted: (info?.accepted || []).map(String),
+        rejected: (info?.rejected || []).map(String),
+        response: info?.response || null,
+    };
+}
+
+/** Only admin@riverph.com (from Firebase Auth, not the editable profile) or a privileged server/IAM write may resend. */
+async function statementResendAllowed(authType: string | undefined, authId: string | undefined): Promise<boolean> {
+    if (authType === 'app_user') {
+        if (!authId) return false;
+        try {
+            const record = await getAuth().getUser(authId);
+            return (record.email || '').toLowerCase() === 'admin@riverph.com';
+        } catch {
+            return false;
+        }
+    }
+    // Security rules block unauthenticated client writes; anything else here bypassed rules with IAM.
+    return authType !== 'unauthenticated' && authType !== 'api_key';
+}
+
+/**
+ * users/{userId}/statementResends/{requestId} { invoiceId, updated?: boolean }
+ * Sends once: the request is claimed in a transaction and the result is written back.
+ */
+const onstatementresendcreate = onDocumentCreatedWithAuthContext(withDatabase({
+    document: "users/{userId}/statementResends/{requestId}",
+    secrets: ["BREVO_API_KEY"],
+}), async (event) => {
+    if (!event.data) return;
+    const ref = event.data.ref;
+    const { userId, requestId } = event.params;
+    const request = event.data.data() || {};
+    const invoiceId = String(request.invoiceId || '');
+
+    if (!(await statementResendAllowed(event.authType, event.authId))) {
+        logger.warn(`Statement resend ${requestId} for ${userId} refused (authType=${event.authType}).`);
+        await ref.set({ status: 'refused', error: 'Only an admin can resend a statement.', finishedAt: FieldValue.serverTimestamp() }, { merge: true });
+        return;
+    }
+    if (!invoiceId) {
+        await ref.set({ status: 'failed', error: 'invoiceId is required.', finishedAt: FieldValue.serverTimestamp() }, { merge: true });
+        return;
+    }
+
+    const claimed = await getDb().runTransaction(async (tx) => {
+        const snap = await tx.get(ref);
+        if (snap.data()?.status) return false;
+        tx.set(ref, { status: 'sending', startedAt: FieldValue.serverTimestamp() }, { merge: true });
+        return true;
+    });
+    if (!claimed) return;
+
+    try {
+        const result = await sendStatementForInvoice(userId, invoiceId, { updated: request.updated !== false });
+        logger.info(`Statement resend ${requestId}: ${invoiceId} ${result.amount} sent to ${result.to.join(',')} cc ${result.cc.join(',')} bcc ${result.bcc.join(',')}. MessageID ${result.messageId}. Accepted ${result.accepted.join(',')}. Rejected ${result.rejected.join(',')}.`);
+        await ref.set({ status: 'sent', result, finishedAt: FieldValue.serverTimestamp() }, { merge: true });
+    } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        logger.error(`Statement resend ${requestId} for ${invoiceId} failed: ${message}`);
+        await ref.set({ status: 'failed', error: message, finishedAt: FieldValue.serverTimestamp() }, { merge: true });
     }
 });
 
@@ -1140,6 +1315,7 @@ const cloudFunctions: Record<string, unknown> = {
   ontopuprequestupdate,
   onrefillrequestcreate,
   onrefillrequestupdate,
+  onstatementresendcreate,
 };
 
 // Storage is shared. Only the live function should listen, otherwise a dev copy

@@ -42,6 +42,7 @@ exports.getDeliveryStatusTemplate = getDeliveryStatusTemplate;
 exports.getPaymentStatusTemplate = getPaymentStatusTemplate;
 exports.getTopUpConfirmationTemplate = getTopUpConfirmationTemplate;
 exports.getNewInvoiceTemplate = getNewInvoiceTemplate;
+exports.getUpdatedStatementTemplate = getUpdatedStatementTemplate;
 exports.getPaymentReminderTemplate = getPaymentReminderTemplate;
 exports.getRefillRequestTemplate = getRefillRequestTemplate;
 exports.getSanitationScheduledTemplate = getSanitationScheduledTemplate;
@@ -352,6 +353,32 @@ function getNewInvoiceTemplate(businessName, invoiceId, amount, period, summary)
                 + facts([
                     ['Period', period],
                     ['Deliveries', deliverySummaryText(summary)],
+                    ['Reference', invoiceId],
+                ])
+                + paymentOptions(),
+            cta: { label: 'View billing', url: (0, app_links_1.appUrl)(app_links_1.APP_PATHS.billing) },
+        }),
+    };
+}
+/**
+ * Corrected statement for a period that was already emailed. Same layout as
+ * the monthly statement, plus the breakdown so the new total is explained.
+ */
+function getUpdatedStatementTemplate(businessName, invoiceId, amount, period, summary, breakdown = []) {
+    const lines = breakdown
+        .filter((line) => Math.abs(Number(line.amount) || 0) >= 0.005)
+        .map((line) => [line.label, formatPeso(line.amount)]);
+    return {
+        subject: `Updated statement of account — ${period}`,
+        html: renderEmail({
+            title: `Updated ${period} statement`,
+            preheader: `Amount due ${formatPeso(amount)}. This replaces the ${period} statement we sent earlier.`,
+            body: paragraph(`Hi ${escapeHtml(businessName)}, this replaces the ${escapeHtml(period)} statement we sent earlier. It now includes every delivery for the month. The updated PDF is attached.`)
+                + hero('Amount due', formatPeso(amount))
+                + facts([
+                    ['Period', period],
+                    ['Deliveries', deliverySummaryText(summary)],
+                    ...lines,
                     ['Reference', invoiceId],
                 ])
                 + paymentOptions(),
