@@ -10,8 +10,7 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import { Calendar } from '@/components/ui/calendar';
+import { DatePickerField } from '@/components/ui/date-picker-field';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { Progress } from '@/components/ui/progress';
@@ -20,17 +19,15 @@ import { useAuth, useFirestore, useStorage } from '@/firebase';
 import { useToast } from '@/hooks/use-toast';
 import { doc, getDoc, setDoc, deleteDoc, writeBatch, collection, serverTimestamp } from 'firebase/firestore';
 import { uploadFileWithProgress } from '@/lib/storage-utils';
-import { format } from 'date-fns';
 import { datePickerValueForStoredDelivery, manilaCalendarDayIso } from '@/lib/billing-period';
-import { cn } from '@/lib/utils';
-import { Calendar as CalendarIcon, FileText, Trash2 } from 'lucide-react';
+import { FileText, Trash2 } from 'lucide-react';
 
 const deliverySchema = z.object({
     id: z.string().min(1, "Tracking # is required."),
     date: z.date({ required_error: "A date is required." }),
     volumeContainers: z.coerce.number().min(1, "Must be at least 1."),
     status: z.enum(['Delivered', 'In Transit', 'Pending']),
-    adminNotes: z.string().optional(),
+    adminNotes: z.string().nullish(),
 });
 type DeliveryFormValues = z.infer<typeof deliverySchema>;
 
@@ -60,10 +57,16 @@ export function CreateDeliveryDialog({ isOpen, onOpenChange, deliveryToEdit, use
     useEffect(() => {
         if (isOpen) {
             if (deliveryToEdit) {
-                deliveryForm.reset({ ...deliveryToEdit, date: datePickerValueForStoredDelivery(deliveryToEdit.date) });
+                deliveryForm.reset({
+                    id: deliveryToEdit.id,
+                    date: datePickerValueForStoredDelivery(deliveryToEdit.date),
+                    volumeContainers: deliveryToEdit.volumeContainers,
+                    status: deliveryToEdit.status,
+                    adminNotes: deliveryToEdit.adminNotes ?? '',
+                });
             } else {
                 const defaultId = `D-${Date.now().toString().slice(-6)}`;
-                deliveryForm.reset({ id: defaultId, status: 'Pending', volumeContainers: 1, date: new Date(), adminNotes: '' });
+                deliveryForm.reset({ id: defaultId, status: 'Pending', volumeContainers: 1, date: datePickerValueForStoredDelivery(new Date()), adminNotes: '' });
             }
         } else {
             setProofFile(null);
@@ -71,6 +74,12 @@ export function CreateDeliveryDialog({ isOpen, onOpenChange, deliveryToEdit, use
             setIsDeleting(false);
         }
     }, [isOpen, deliveryToEdit, deliveryForm]);
+
+    const deliveryDate = deliveryForm.watch('date');
+
+    const handleInvalid = () => {
+        toast({ variant: 'destructive', title: 'Check the form', description: 'Some fields need fixing before saving.' });
+    };
 
     const handleCreateDelivery = async (values: DeliveryFormValues) => {
         if (!firestore || !auth?.currentUser || !storage) return;
@@ -105,6 +114,7 @@ export function CreateDeliveryDialog({ isOpen, onOpenChange, deliveryToEdit, use
 
             const deliveryData: Partial<Delivery> = {
                 ...restOfValues,
+                adminNotes: restOfValues.adminNotes ?? '',
                 id: deliveryId,
                 userId: user.id,
                 date: manilaCalendarDayIso(values.date),
@@ -216,33 +226,26 @@ export function CreateDeliveryDialog({ isOpen, onOpenChange, deliveryToEdit, use
     return (
         <AlertDialog>
         <Dialog open={isOpen} onOpenChange={onOpenChange}>
-            <DialogContent>
+            <DialogContent className="max-h-[92dvh] overflow-y-auto">
                 <DialogHeader>
                     <DialogTitle>{deliveryToEdit ? 'Edit' : 'Create'} Delivery</DialogTitle>
                 </DialogHeader>
-                <form onSubmit={deliveryForm.handleSubmit(handleCreateDelivery)} className="space-y-4 py-4">
+                <form onSubmit={deliveryForm.handleSubmit(handleCreateDelivery, handleInvalid)} className="space-y-4 py-4">
                     <div>
                         <Label htmlFor="trackingNumber">Tracking Number</Label>
                         <Input id="trackingNumber" {...deliveryForm.register('id')} disabled={!!deliveryToEdit || isSubmitting} />
                         {deliveryForm.formState.errors.id && <p className="text-sm text-destructive">{deliveryForm.formState.errors.id.message}</p>}
                     </div>
                     <div>
-                        <Label>Delivery Date</Label>
-                        <Popover>
-                            <PopoverTrigger asChild>
-                                <Button
-                                    variant={"outline"}
-                                    className={cn("w-full justify-start text-left font-normal", !deliveryForm.watch('date') && "text-muted-foreground")}
-                                    disabled={isSubmitting}
-                                >
-                                    <CalendarIcon className="mr-2 h-4 w-4" />
-                                    {deliveryForm.watch('date') ? format(deliveryForm.watch('date'), "PPP") : <span>Pick a date</span>}
-                                </Button>
-                            </PopoverTrigger>
-                            <PopoverContent className="w-auto p-0">
-                                <Calendar mode="single" selected={deliveryForm.watch('date')} onSelect={(date) => deliveryForm.setValue('date', date as Date)} initialFocus disabled={isSubmitting}/>
-                            </PopoverContent>
-                        </Popover>
+                        <Label htmlFor="deliveryDate">Delivery Date</Label>
+                        <DatePickerField
+                            id="deliveryDate"
+                            value={deliveryDate}
+                            onChange={(date) => deliveryForm.setValue('date', date, { shouldDirty: true, shouldValidate: true })}
+                            disabled={isSubmitting}
+                            aria-invalid={!!deliveryForm.formState.errors.date}
+                        />
+                        {deliveryForm.formState.errors.date && <p className="text-sm text-destructive">{deliveryForm.formState.errors.date.message}</p>}
                     </div>
                     <div>
                         <Label htmlFor="volumeContainers">Volume (containers)</Label>
@@ -251,7 +254,7 @@ export function CreateDeliveryDialog({ isOpen, onOpenChange, deliveryToEdit, use
                     </div>
                     <div>
                         <Label htmlFor="status">Status</Label>
-                        <Select onValueChange={(value) => deliveryForm.setValue('status', value as any)} defaultValue={deliveryForm.getValues('status')} disabled={isSubmitting}>
+                        <Select onValueChange={(value) => deliveryForm.setValue('status', value as DeliveryFormValues['status'], { shouldDirty: true })} value={deliveryForm.watch('status')} disabled={isSubmitting}>
                             <SelectTrigger><SelectValue /></SelectTrigger>
                             <SelectContent>
                                 <SelectItem value="Pending">Pending</SelectItem>
