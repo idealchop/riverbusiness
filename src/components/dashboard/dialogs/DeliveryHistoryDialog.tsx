@@ -168,7 +168,7 @@ export function DeliveryHistoryDialog({ isOpen, onOpenChange, deliveries, sanita
                 onChange={(e) => setSearchTerm(e.target.value)}
             />
           </div>
-          <Popover>
+          <Popover modal>
             <PopoverTrigger asChild>
               <Button variant="outline" className={cn("w-full sm:w-[280px] h-11 justify-start text-left font-bold rounded-xl border-slate-100 bg-white shadow-sm", !deliveryDateRange && "text-slate-400")}>
                 <CalendarIcon className="mr-2 h-4 w-4 text-primary" />

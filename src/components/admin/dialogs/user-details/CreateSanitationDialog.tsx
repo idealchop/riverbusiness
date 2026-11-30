@@ -9,8 +9,7 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import { Calendar } from '@/components/ui/calendar';
+import { DatePickerField } from '@/components/ui/date-picker-field';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Separator } from '@/components/ui/separator';
@@ -18,9 +17,7 @@ import { AppUser, SanitationVisit } from '@/lib/types';
 import { useAuth, useFirestore, useStorage } from '@/firebase';
 import { useToast } from '@/hooks/use-toast';
 import { collection, doc, writeBatch, serverTimestamp, Timestamp, DocumentReference } from 'firebase/firestore';
-import { format } from 'date-fns';
-import { cn } from '@/lib/utils';
-import { Calendar as CalendarIcon, PlusCircle, MinusCircle, Trash2, Camera, XCircle } from 'lucide-react';
+import { PlusCircle, MinusCircle, Trash2, Camera, XCircle } from 'lucide-react';
 import { uploadFileWithProgress } from '@/lib/storage-utils';
 import { Progress } from '@/components/ui/progress';
 import Image from 'next/image';
@@ -242,13 +239,12 @@ export function CreateSanitationDialog({ isOpen, onOpenChange, userDocRef, user,
                     <form onSubmit={sanitationVisitForm.handleSubmit(handleSanitationVisitSubmit)} className="space-y-4 py-4 max-h-[70vh] overflow-y-auto pr-4">
                         <div className="grid grid-cols-2 gap-4">
                             <div>
-                                <Label>Scheduled Date</Label>
-                                <Popover>
-                                    <PopoverTrigger asChild>
-                                        <Button variant={"outline"} className={cn("w-full justify-start text-left font-normal", !sanitationVisitForm.watch('scheduledDate') && "text-muted-foreground")}><CalendarIcon className="mr-2 h-4 w-4" />{sanitationVisitForm.watch('scheduledDate') ? format(sanitationVisitForm.watch('scheduledDate'), "PPP") : <span>Pick a date</span>}</Button>
-                                    </PopoverTrigger>
-                                    <PopoverContent className="w-auto p-0"><Calendar mode="single" selected={sanitationVisitForm.watch('scheduledDate')} onSelect={(date) => sanitationVisitForm.setValue('scheduledDate', date as Date)} initialFocus /></PopoverContent>
-                                </Popover>
+                                <Label htmlFor="sanitationScheduledDate">Scheduled Date</Label>
+                                <DatePickerField
+                                    id="sanitationScheduledDate"
+                                    value={sanitationVisitForm.watch('scheduledDate')}
+                                    onChange={(date) => sanitationVisitForm.setValue('scheduledDate', date, { shouldDirty: true, shouldValidate: true })}
+                                />
                             </div>
                             <div>
                                 <Label>Status</Label>

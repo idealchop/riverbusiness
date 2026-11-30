@@ -372,7 +372,7 @@ export function HREmployeeDialog({ isOpen, onOpenChange, companyId, inviterBusin
                                     render={({ field }) => (
                                     <FormItem className="flex flex-col">
                                         <FormLabel className="text-xs font-semibold text-slate-600">Start date</FormLabel>
-                                        <Popover>
+                                        <Popover modal>
                                             <PopoverTrigger asChild>
                                                 <FormControl>
                                                     <Button

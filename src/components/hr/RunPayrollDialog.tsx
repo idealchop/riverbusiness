@@ -331,7 +331,7 @@ export function RunPayrollDialog({ isOpen, onOpenChange, companyId }: RunPayroll
                                             render={({ field }) => (
                                                 <FormItem className="flex flex-col">
                                                     <FormLabel className="text-xs font-bold text-slate-600">Start date</FormLabel>
-                                                    <Popover>
+                                                    <Popover modal>
                                                         <PopoverTrigger asChild>
                                                             <Button variant="outline" className="h-12 justify-start text-left font-bold rounded-xl bg-slate-50 border-slate-100 shadow-none">
                                                                 <CalendarIcon className="mr-2 h-4 w-4 text-primary" />
@@ -351,7 +351,7 @@ export function RunPayrollDialog({ isOpen, onOpenChange, companyId }: RunPayroll
                                             render={({ field }) => (
                                                 <FormItem className="flex flex-col">
                                                     <FormLabel className="text-xs font-bold text-slate-600">End date</FormLabel>
-                                                    <Popover>
+                                                    <Popover modal>
                                                         <PopoverTrigger asChild>
                                                             <Button variant="outline" className="h-12 justify-start text-left font-bold rounded-xl bg-slate-50 border-slate-100 shadow-none">
                                                                 <CalendarIcon className="mr-2 h-4 w-4 text-primary" />

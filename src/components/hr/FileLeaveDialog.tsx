@@ -149,7 +149,7 @@ export function FileLeaveDialog({ isOpen, onOpenChange, user }: FileLeaveDialogP
                             render={({ field }) => (
                             <FormItem className="flex flex-col">
                                 <FormLabel className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Start date</FormLabel>
-                                <Popover>
+                                <Popover modal>
                                     <PopoverTrigger asChild>
                                         <FormControl>
                                             <Button
@@ -183,7 +183,7 @@ export function FileLeaveDialog({ isOpen, onOpenChange, user }: FileLeaveDialogP
                             render={({ field }) => (
                             <FormItem className="flex flex-col">
                                 <FormLabel className="text-[10px] font-bold uppercase tracking-wider text-slate-400">End date</FormLabel>
-                                <Popover>
+                                <Popover modal>
                                     <PopoverTrigger asChild>
                                         <FormControl>
                                             <Button
