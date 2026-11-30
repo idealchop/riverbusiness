@@ -38,6 +38,7 @@ const functions = __importStar(require("firebase-functions"));
 const admin = __importStar(require("firebase-admin"));
 const firestore_1 = require("firebase-functions/v2/firestore");
 const email_1 = require("./email");
+const app_links_1 = require("./app-links");
 const logger = __importStar(require("firebase-functions/logger"));
 const index_1 = require("./index");
 const function_runtime_1 = require("./function-runtime");
@@ -179,7 +180,11 @@ async function generateInvoiceForUser(user, userRef, billingPeriod, billingCycle
                 compliance = compSnap.docs.map(d => d.data());
             }
             const pdfBuffer = await (0, index_1.generateSOAPDF)(user, billingPeriod, deliveries, sanitation, compliance);
-            const template = (0, email_1.getNewInvoiceTemplate)(user.businessName, invoiceId, amount, billingPeriod);
+            const template = (0, email_1.getNewInvoiceTemplate)(user.businessName, invoiceId, amount, billingPeriod, {
+                deliveries: deliveries.length,
+                containers: deliveries.reduce((sum, d) => sum + (Number(d.volumeContainers) || 0), 0),
+                liters: consumedLiters,
+            });
             const ccList = getCCList(user.clientId);
             const bccList = getBCCList();
             (0, email_1.sendEmail)({
@@ -187,7 +192,7 @@ async function generateInvoiceForUser(user, userRef, billingPeriod, billingCycle
                 cc: ccList,
                 bcc: bccList,
                 subject: template.subject,
-                text: `Invoice for ${billingPeriod} is available for ₱${amount.toFixed(2)}.`,
+                text: `Your ${billingPeriod} statement is ready. Amount due: ${(0, email_1.formatPeso)(amount)}. The PDF is attached. View billing: ${(0, app_links_1.appUrl)(app_links_1.APP_PATHS.billing)}`,
                 html: template.html,
                 attachments: [{
                         filename: `SOA_${user.businessName.replace(/\s/g, '_')}_${billingPeriod.replace(/\s/g, '-')}.pdf`,

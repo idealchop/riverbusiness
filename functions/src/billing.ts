@@ -1,7 +1,8 @@
 import * as functions from 'firebase-functions';
 import * as admin from 'firebase-admin';
 import { onDocumentWritten } from 'firebase-functions/v2/firestore';
-import { sendEmail, getNewInvoiceTemplate } from './email';
+import { sendEmail, getNewInvoiceTemplate, formatPeso } from './email';
+import { APP_PATHS, appUrl } from './app-links';
 import * as logger from 'firebase-functions/logger';
 import type { ManualCharge, Delivery, SanitationVisit, ComplianceReport } from './types';
 import { generateSOAPDF } from './index';
@@ -216,7 +217,11 @@ async function generateInvoiceForUser(
             }
 
             const pdfBuffer = await generateSOAPDF(user, billingPeriod, deliveries, sanitation, compliance);
-            const template = getNewInvoiceTemplate(user.businessName, invoiceId, amount, billingPeriod);
+            const template = getNewInvoiceTemplate(user.businessName, invoiceId, amount, billingPeriod, {
+                deliveries: deliveries.length,
+                containers: deliveries.reduce((sum, d) => sum + (Number(d.volumeContainers) || 0), 0),
+                liters: consumedLiters,
+            });
 
             const ccList = getCCList(user.clientId);
             const bccList = getBCCList();
@@ -226,7 +231,7 @@ async function generateInvoiceForUser(
                 cc: ccList,
                 bcc: bccList,
                 subject: template.subject,
-                text: `Invoice for ${billingPeriod} is available for ₱${amount.toFixed(2)}.`,
+                text: `Your ${billingPeriod} statement is ready. Amount due: ${formatPeso(amount)}. The PDF is attached. View billing: ${appUrl(APP_PATHS.billing)}`,
                 html: template.html,
                 attachments: [{
                     filename: `SOA_${user.businessName.replace(/\s/g, '_')}_${billingPeriod.replace(/\s/g, '-')}.pdf`,

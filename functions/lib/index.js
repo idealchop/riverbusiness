@@ -55,6 +55,7 @@ const storage_2 = require("firebase-functions/v2/storage");
 const firestore_2 = require("firebase-functions/v2/firestore");
 const function_runtime_1 = require("./function-runtime");
 const email_1 = require("./email");
+const app_links_1 = require("./app-links");
 const workspace_files_1 = require("./workspace-files");
 const billing_1 = require("./billing");
 const BRAND_PRIMARY = '#538ec2';
@@ -572,7 +573,11 @@ const onpaymentremindercreate = (0, firestore_2.onDocumentCreated)((0, function_
     const pricePerLiter = ((_a = user.plan) === null || _a === void 0 ? void 0 : _a.price) || 0;
     const totalAmount = deliveries.reduce((sum, d) => sum + (d.amount || (d.volumeContainers * LITER_RATIO * pricePerLiter)), 0);
     const pdfBuffer = await generateSOAPDF(user, billingPeriodLabel, deliveries, sanitation, complianceReports, transactions);
-    const template = (0, email_1.getPaymentReminderTemplate)(user.businessName, totalAmount.toFixed(2), billingPeriodLabel);
+    const template = (0, email_1.getPaymentReminderTemplate)(user.businessName, totalAmount, billingPeriodLabel, {
+        deliveries: deliveries.length,
+        containers: deliveries.reduce((sum, d) => sum + (Number(d.volumeContainers) || 0), 0),
+        liters: deliveries.reduce((sum, d) => sum + (Number(d.liters) || (Number(d.volumeContainers) || 0) * LITER_RATIO), 0),
+    });
     // Email Config - Financial Restriction
     const ccList = getFinancialCCList(user.clientId);
     const bccList = getBCCList();
@@ -582,7 +587,7 @@ const onpaymentremindercreate = (0, firestore_2.onDocumentCreated)((0, function_
             cc: ccList,
             bcc: bccList,
             subject: template.subject,
-            text: `Reminder: Your statement for ${billingPeriodLabel} is ₱${totalAmount.toFixed(2)}.`,
+            text: `Reminder: your ${billingPeriodLabel} statement is ${(0, email_1.formatPeso)(totalAmount)}. The latest PDF is attached. View billing: ${(0, app_links_1.appUrl)(app_links_1.APP_PATHS.billing)}`,
             html: template.html,
             attachments: [{
                     filename: `SOA_${user.businessName.replace(/\s/g, '_')}_${billingPeriodLabel.replace(/\s/g, '-')}.pdf`,
@@ -657,8 +662,8 @@ const onmanualreceiptcreate = (0, firestore_2.onDocumentCreated)((0, function_ru
             to: targetEmails,
             cc: ccList,
             bcc: bccList,
-            subject: `Receipt: ${template.subject}`,
-            text: `Professional digital receipt for ${invoiceData.id} attached.`,
+            subject: template.subject,
+            text: `Payment of ${(0, email_1.formatPeso)(requestData.amount)} received for ${invoiceData.id}. Your receipt is attached. View billing: ${(0, app_links_1.appUrl)(app_links_1.APP_PATHS.billing)}`,
             html: template.html,
             attachments: [{
                     filename: `Receipt_${invoiceData.id}.pdf`,
@@ -744,7 +749,7 @@ const onunclaimedprofilecreate = (0, firestore_2.onDocumentCreated)((0, function
             to: profile.businessEmail,
             bcc: bccList,
             subject: template.subject,
-            text: `Welcome to River Philippines! Your Client ID is ${profile.clientId}.`,
+            text: `Welcome to River. Your Client ID is ${profile.clientId}. Activate your account: ${(0, app_links_1.appUrl)(app_links_1.APP_PATHS.claimAccount)}`,
             html: template.html
         });
     }
@@ -768,7 +773,7 @@ const onunclaimedemployeecreate = (0, firestore_2.onDocumentCreated)((0, functio
             businessName = companyDoc.docs[0].data().businessName;
         }
     }
-    const signupUrl = `https://app.riverph.com/signup?email=${encodeURIComponent(invite.email)}&type=employee`;
+    const signupUrl = (0, app_links_1.appUrl)(`${app_links_1.APP_PATHS.signup}?email=${encodeURIComponent(invite.email)}&type=employee`);
     const template = (0, email_1.getEmployeeInvitationTemplate)(invite.name, businessName, signupUrl);
     if (invite.email) {
         try {
@@ -801,7 +806,7 @@ const ondeliverycreate = (0, firestore_2.onDocumentCreated)((0, function_runtime
     await createNotification(userId, { type: 'delivery', title: 'Delivery Scheduled', description: `Delivery of ${delivery.volumeContainers} containers scheduled.`, data: { deliveryId } });
     const targetEmails = getRecipients(userData);
     if (targetEmails.length > 0 && delivery.status === 'Delivered') {
-        const template = (0, email_1.getDeliveryStatusTemplate)(userData.businessName, 'Delivered', deliveryId, delivery.volumeContainers);
+        const template = (0, email_1.getDeliveryStatusTemplate)(userData.businessName, 'Delivered', deliveryId, delivery.volumeContainers, { date: delivery.date, liters: delivery.liters });
         const bccList = getBCCList();
         // Generate Delivery Receipt PDF
         const pdfBuffer = await generateDeliveryReceiptPDF(userData, delivery);
@@ -809,7 +814,7 @@ const ondeliverycreate = (0, firestore_2.onDocumentCreated)((0, function_runtime
             to: targetEmails.join(','),
             bcc: bccList,
             subject: template.subject,
-            text: `Delivery complete`,
+            text: `Your delivery is complete. The receipt is attached. View deliveries: ${(0, app_links_1.appUrl)(app_links_1.APP_PATHS.deliveries)}`,
             html: template.html,
             attachments: [{
                     filename: `Receipt_${deliveryId}.pdf`,
@@ -836,7 +841,7 @@ const ondeliveryupdate = (0, firestore_2.onDocumentUpdated)((0, function_runtime
     await createNotification(userId, { type: 'delivery', title: `Delivery ${after.status}`, description: `Your delivery is now ${after.status}.`, data: { deliveryId } });
     const targetEmails = getRecipients(userData);
     if (targetEmails.length > 0 && after.status === 'Delivered') {
-        const template = (0, email_1.getDeliveryStatusTemplate)(userData.businessName, 'Delivered', deliveryId, after.volumeContainers);
+        const template = (0, email_1.getDeliveryStatusTemplate)(userData.businessName, 'Delivered', deliveryId, after.volumeContainers, { date: after.date, liters: after.liters });
         const bccList = getBCCList();
         // Generate Delivery Receipt PDF
         const pdfBuffer = await generateDeliveryReceiptPDF(userData, after);
@@ -844,7 +849,7 @@ const ondeliveryupdate = (0, firestore_2.onDocumentUpdated)((0, function_runtime
             to: targetEmails.join(','),
             bcc: bccList,
             subject: template.subject,
-            text: `Delivery complete`,
+            text: `Your delivery is complete. The receipt is attached. View deliveries: ${(0, app_links_1.appUrl)(app_links_1.APP_PATHS.deliveries)}`,
             html: template.html,
             attachments: [{
                     filename: `Receipt_${deliveryId}.pdf`,
@@ -922,7 +927,7 @@ const ontopuprequestupdate = (0, firestore_2.onDocumentUpdated)((0, function_run
             cc: ccList,
             bcc: bccList,
             subject: template.subject,
-            text: `Top-up approved`,
+            text: `Your top-up of ${(0, email_1.formatPeso)(after.amount)} was approved. View billing: ${(0, app_links_1.appUrl)(app_links_1.APP_PATHS.billing)}`,
             html: template.html
         });
     }
@@ -953,7 +958,7 @@ const onrefillrequestcreate = (0, firestore_2.onDocumentCreated)((0, function_ru
             to: targetEmails.join(','),
             bcc: bccList,
             subject: template.subject,
-            text: `Refill request received`,
+            text: `Refill request received. Track it: ${(0, app_links_1.appUrl)(app_links_1.APP_PATHS.home)}`,
             html: template.html
         });
     }
@@ -987,7 +992,7 @@ const onrefillrequestupdate = (0, firestore_2.onDocumentUpdated)((0, function_ru
             to: targetEmails.join(','),
             bcc: bccList,
             subject: template.subject,
-            text: `Refill request updated`,
+            text: `Your refill request is now ${after.status}. Track it: ${(0, app_links_1.appUrl)(app_links_1.APP_PATHS.home)}`,
             html: template.html
         });
     }

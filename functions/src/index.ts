@@ -26,8 +26,10 @@ import {
     getEmployeeInvitationTemplate,
     getEmployeePayslipTemplate,
     getLeaveStatusTemplate,
-    getStationRefillNoticeTemplate
+    getStationRefillNoticeTemplate,
+    formatPeso
 } from './email';
+import { APP_PATHS, appUrl } from './app-links';
 import { syncUserWorkspaceClaim, createWorkspaceFileUpload, finalizeWorkspaceFileUpload } from './workspace-files';
 import { generateMonthlyInvoices, syncDeliveryBilling } from './billing';
 
@@ -637,7 +639,11 @@ const onpaymentremindercreate = onDocumentCreated(withDatabase({
     const totalAmount = deliveries.reduce((sum, d) => sum + (d.amount || (d.volumeContainers * LITER_RATIO * pricePerLiter)), 0);
 
     const pdfBuffer = await generateSOAPDF(user, billingPeriodLabel, deliveries, sanitation, complianceReports, transactions);
-    const template = getPaymentReminderTemplate(user.businessName, totalAmount.toFixed(2), billingPeriodLabel);
+    const template = getPaymentReminderTemplate(user.businessName, totalAmount, billingPeriodLabel, {
+        deliveries: deliveries.length,
+        containers: deliveries.reduce((sum, d) => sum + (Number(d.volumeContainers) || 0), 0),
+        liters: deliveries.reduce((sum, d) => sum + (Number(d.liters) || (Number(d.volumeContainers) || 0) * LITER_RATIO), 0),
+    });
     
     // Email Config - Financial Restriction
     const ccList = getFinancialCCList(user.clientId);
@@ -649,7 +655,7 @@ const onpaymentremindercreate = onDocumentCreated(withDatabase({
             cc: ccList,
             bcc: bccList,
             subject: template.subject,
-            text: `Reminder: Your statement for ${billingPeriodLabel} is ₱${totalAmount.toFixed(2)}.`,
+            text: `Reminder: your ${billingPeriodLabel} statement is ${formatPeso(totalAmount)}. The latest PDF is attached. View billing: ${appUrl(APP_PATHS.billing)}`,
             html: template.html,
             attachments: [{
                 filename: `SOA_${user.businessName.replace(/\s/g, '_')}_${billingPeriodLabel.replace(/\s/g, '-')}.pdf`,
@@ -730,8 +736,8 @@ const onmanualreceiptcreate = onDocumentCreated(withDatabase({
             to: targetEmails,
             cc: ccList,
             bcc: bccList,
-            subject: `Receipt: ${template.subject}`,
-            text: `Professional digital receipt for ${invoiceData.id} attached.`,
+            subject: template.subject,
+            text: `Payment of ${formatPeso(requestData.amount)} received for ${invoiceData.id}. Your receipt is attached. View billing: ${appUrl(APP_PATHS.billing)}`,
             html: template.html,
             attachments: [{
                 filename: `Receipt_${invoiceData.id}.pdf`,
@@ -825,7 +831,7 @@ const onunclaimedprofilecreate = onDocumentCreated(withDatabase({
             to: profile.businessEmail, 
             bcc: bccList,
             subject: template.subject, 
-            text: `Welcome to River Philippines! Your Client ID is ${profile.clientId}.`, 
+            text: `Welcome to River. Your Client ID is ${profile.clientId}. Activate your account: ${appUrl(APP_PATHS.claimAccount)}`, 
             html: template.html 
         });
     } catch (error) { logger.error(`Failed welcome email`, error); }
@@ -849,7 +855,7 @@ const onunclaimedemployeecreate = onDocumentCreated(withDatabase({
         }
     }
 
-    const signupUrl = `https://app.riverph.com/signup?email=${encodeURIComponent(invite.email)}&type=employee`;
+    const signupUrl = appUrl(`${APP_PATHS.signup}?email=${encodeURIComponent(invite.email)}&type=employee`);
     const template = getEmployeeInvitationTemplate(invite.name, businessName, signupUrl);
 
     if (invite.email) {
@@ -884,7 +890,7 @@ const ondeliverycreate = onDocumentCreated(withDatabase({
     
     const targetEmails = getRecipients(userData);
     if (targetEmails.length > 0 && delivery.status === 'Delivered') {
-        const template = getDeliveryStatusTemplate(userData!.businessName, 'Delivered', deliveryId, delivery.volumeContainers);
+        const template = getDeliveryStatusTemplate(userData!.businessName, 'Delivered', deliveryId, delivery.volumeContainers, { date: delivery.date, liters: delivery.liters });
         const bccList = getBCCList();
         
         // Generate Delivery Receipt PDF
@@ -894,7 +900,7 @@ const ondeliverycreate = onDocumentCreated(withDatabase({
             to: targetEmails.join(','), 
             bcc: bccList,
             subject: template.subject, 
-            text: `Delivery complete`, 
+            text: `Your delivery is complete. The receipt is attached. View deliveries: ${appUrl(APP_PATHS.deliveries)}`, 
             html: template.html,
             attachments: [{
                 filename: `Receipt_${deliveryId}.pdf`,
@@ -922,7 +928,7 @@ const ondeliveryupdate = onDocumentUpdated(withDatabase({
     
     const targetEmails = getRecipients(userData);
     if (targetEmails.length > 0 && after.status === 'Delivered') {
-        const template = getDeliveryStatusTemplate(userData!.businessName, 'Delivered', deliveryId, after.volumeContainers);
+        const template = getDeliveryStatusTemplate(userData!.businessName, 'Delivered', deliveryId, after.volumeContainers, { date: after.date, liters: after.liters });
         const bccList = getBCCList();
 
         // Generate Delivery Receipt PDF
@@ -932,7 +938,7 @@ const ondeliveryupdate = onDocumentUpdated(withDatabase({
             to: targetEmails.join(','), 
             bcc: bccList, 
             subject: template.subject, 
-            text: `Delivery complete`, 
+            text: `Your delivery is complete. The receipt is attached. View deliveries: ${appUrl(APP_PATHS.deliveries)}`, 
             html: template.html,
             attachments: [{
                 filename: `Receipt_${deliveryId}.pdf`,
@@ -1016,7 +1022,7 @@ const ontopuprequestupdate = onDocumentUpdated(withDatabase({
             cc: ccList, 
             bcc: bccList,
             subject: template.subject, 
-            text: `Top-up approved`, 
+            text: `Your top-up of ${formatPeso(after.amount)} was approved. View billing: ${appUrl(APP_PATHS.billing)}`, 
             html: template.html 
         });
     }
@@ -1049,7 +1055,7 @@ const onrefillrequestcreate = onDocumentCreated(withDatabase({
             to: targetEmails.join(','), 
             bcc: bccList,
             subject: template.subject, 
-            text: `Refill request received`, 
+            text: `Refill request received. Track it: ${appUrl(APP_PATHS.home)}`, 
             html: template.html 
         });
     }
@@ -1086,7 +1092,7 @@ const onrefillrequestupdate = onDocumentUpdated(withDatabase({
             to: targetEmails.join(','), 
             bcc: bccList,
             subject: template.subject, 
-            text: `Refill request updated`, 
+            text: `Your refill request is now ${after.status}. Track it: ${appUrl(APP_PATHS.home)}`, 
             html: template.html 
         });
     }
