@@ -41,6 +41,7 @@ const email_1 = require("./email");
 const app_links_1 = require("./app-links");
 const logger = __importStar(require("firebase-functions/logger"));
 const index_1 = require("./index");
+const statement_1 = require("./statement");
 const function_runtime_1 = require("./function-runtime");
 const billing_period_1 = require("./billing-period");
 /**
@@ -179,11 +180,18 @@ async function generateInvoiceForUser(user, userRef, billingPeriod, billingCycle
                 const compSnap = await db.collection('waterStations').doc(user.assignedWaterStationId).collection('complianceReports').limit(5).get();
                 compliance = compSnap.docs.map(d => d.data());
             }
-            const pdfBuffer = await (0, index_1.generateSOAPDF)(user, billingPeriod, deliveries, sanitation, compliance);
+            // The PDF lists the deliveries and every invoice line, so it totals the invoice amount.
+            const pdfBuffer = await (0, index_1.generateSOAPDF)(user, billingPeriod, deliveries, sanitation, compliance, undefined, newInvoice);
+            const statement = (0, statement_1.buildStatement)({
+                deliveries,
+                invoice: newInvoice,
+                pricePerLiter: user.plan.price || 0,
+                isConsumptionBased: user.plan.isConsumptionBased !== false,
+            });
             const template = (0, email_1.getNewInvoiceTemplate)(user.businessName, invoiceId, amount, billingPeriod, {
-                deliveries: deliveries.length,
-                containers: deliveries.reduce((sum, d) => sum + (Number(d.volumeContainers) || 0), 0),
-                liters: consumedLiters,
+                deliveries: statement.deliveryCount,
+                containers: statement.containers,
+                liters: statement.liters,
             });
             const ccList = getCCList(user.clientId);
             const bccList = getBCCList();

@@ -6,6 +6,7 @@ import { APP_PATHS, appUrl } from './app-links';
 import * as logger from 'firebase-functions/logger';
 import type { ManualCharge, Delivery, SanitationVisit, ComplianceReport } from './types';
 import { generateSOAPDF } from './index';
+import { buildStatement } from './statement';
 import { getDb, withDatabase } from './function-runtime';
 import {
     BILLING_CRON,
@@ -216,11 +217,18 @@ async function generateInvoiceForUser(
                 compliance = compSnap.docs.map(d => d.data() as ComplianceReport);
             }
 
-            const pdfBuffer = await generateSOAPDF(user, billingPeriod, deliveries, sanitation, compliance);
+            // The PDF lists the deliveries and every invoice line, so it totals the invoice amount.
+            const pdfBuffer = await generateSOAPDF(user, billingPeriod, deliveries, sanitation, compliance, undefined, newInvoice);
+            const statement = buildStatement({
+                deliveries,
+                invoice: newInvoice,
+                pricePerLiter: user.plan.price || 0,
+                isConsumptionBased: user.plan.isConsumptionBased !== false,
+            });
             const template = getNewInvoiceTemplate(user.businessName, invoiceId, amount, billingPeriod, {
-                deliveries: deliveries.length,
-                containers: deliveries.reduce((sum, d) => sum + (Number(d.volumeContainers) || 0), 0),
-                liters: consumedLiters,
+                deliveries: statement.deliveryCount,
+                containers: statement.containers,
+                liters: statement.liters,
             });
 
             const ccList = getCCList(user.clientId);

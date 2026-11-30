@@ -287,6 +287,11 @@ export interface Payment {
   billingFlag?: string;
   unbilledAmount?: number;
   carryOverAmount?: number;
+  billingPeriod?: string;
+  consumptionAmount?: number;
+  nonConsumptionAmount?: number;
+  equipmentAmount?: number;
+  oneTimeFees?: number;
 }
 
 export interface Notification {

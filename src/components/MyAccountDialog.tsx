@@ -37,6 +37,7 @@ import { uploadFileWithProgress } from '@/lib/storage-utils';
 import { enterprisePlans, familyPlans, smePlans, commercialPlans, corporatePlans, clientTypes } from '@/lib/plans';
 import { PlaceHolderImages } from '@/lib/placeholder-images';
 import { generateMonthlySOA, generateInvoicePDF } from '@/lib/pdf-generator';
+import { invoiceForPeriod } from '@/lib/statement';
 import { Logo } from '@/components/icons';
 import { Progress } from './ui/progress';
 import { Skeleton } from './ui/skeleton';
@@ -1308,6 +1309,7 @@ export function MyAccountDialog({ user, authUser, paymentHistory, paymentsLoadin
           billingPeriod,
           branches: branchUsers,
           transactions: transactions,
+          invoice: selectedSoaPeriod !== 'full' ? invoiceForPeriod(paymentHistory, billingPeriod) : null,
         });
         
         setIsSoaDialogOpen(false);
@@ -1326,7 +1328,7 @@ export function MyAccountDialog({ user, authUser, paymentHistory, paymentsLoadin
     if (!user) return;
     toast({ title: 'Preparing Invoice', description: `Generating invoice ${invoice.id}...` });
     try {
-        await generateInvoicePDF({ user, invoice, totalContainers: selectedInvoiceContainers });
+        await generateInvoicePDF({ user, invoice, totalContainers: selectedInvoiceContainers, deliveries: deliveries || [] });
     } catch (error) {
         console.error("Invoice generation failed:", error);
         toast({ variant: 'destructive', title: 'Error', description: 'Failed to generate invoice PDF.' });

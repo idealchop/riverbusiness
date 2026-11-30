@@ -125,6 +125,25 @@ export function BillingTab({
         }
     };
 
+    // Rebuilds the SOA PDF from the invoice and deliveries as they are now and emails it
+    // to the account's normal recipients (onstatementresendcreate). Use after late delivery edits.
+    const handleResendStatement = async (payment: Payment) => {
+        if (!firestore || !user) return;
+        const ok = window.confirm(`Send an updated statement for ${payment.id} (₱${payment.amount.toLocaleString('en-US', { minimumFractionDigits: 2 })}) to ${user.businessName}'s billing email now?`);
+        if (!ok) return;
+        try {
+            await addDoc(collection(firestore, 'users', user.id, 'statementResends'), {
+                invoiceId: payment.id,
+                updated: true,
+                requestedAt: serverTimestamp(),
+            });
+            toast({ title: 'Updated statement queued', description: `${payment.id} is being rebuilt and emailed.` });
+        } catch (error) {
+            console.error('Error queueing statement resend:', error);
+            toast({ variant: 'destructive', title: 'Could not queue the statement' });
+        }
+    };
+
     const handleConfirmDispatch = async () => {
         if (!firestore || !user) return;
         
@@ -251,6 +270,9 @@ export function BillingTab({
                                             <div className="flex items-center gap-2">
                                                 <span className="font-mono text-[10px] text-muted-foreground uppercase tracking-widest">{payment.id}</span>
                                                 <Button variant="ghost" size="icon" className="h-6 w-6 opacity-0 group-hover:opacity-100 transition-opacity" onClick={(e) => { e.stopPropagation(); copyToClipboard(payment.id, 'Invoice ID'); }}><Copy className="h-3 w-3" /></Button>
+                                                {!isEstimated && payment.id.startsWith('INV-') && (
+                                                    <Button variant="ghost" size="icon" title="Resend updated statement" aria-label="Resend updated statement" className="h-6 w-6 opacity-0 group-hover:opacity-100 transition-opacity" onClick={(e) => { e.stopPropagation(); handleResendStatement(payment); }}><Send className="h-3 w-3" /></Button>
+                                                )}
                                             </div>
                                         </TableCell>
                                         <TableCell>
