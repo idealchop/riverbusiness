@@ -8,6 +8,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import type { AppUser, WaterStation, RefillRequest, Payment, Delivery, PricingHistory } from '@/lib/types';
 import { useAuth, useCollection, useFirestore, useMemoFirebase, useUser, useDoc } from '@/firebase';
 import { collection, query, where, collectionGroup, doc, Timestamp, orderBy, limit } from 'firebase/firestore';
+import { toDate } from '@/lib/refill-display';
 import { WeekDeliveries } from '@/components/river/admin-week';
 import { formatPeso } from '@/lib/format-money';
 import { AdminMyAccountDialog } from '@/components/AdminMyAccountDialog';
@@ -51,13 +52,17 @@ export function AdminDashboard({ isAdmin }: { isAdmin: boolean }) {
     const waterStationsQuery = useMemoFirebase(() => (firestore && isAdmin) ? collection(firestore, 'waterStations') : null, [firestore, isAdmin]);
     const { data: waterStations, isLoading: stationsLoading } = useCollection<WaterStation>(waterStationsQuery);
 
-    const refillRequestsQuery = useMemoFirebase(() => (firestore && isAdmin) ? query(
-        collectionGroup(firestore, 'refillRequests'),
-        where('status', 'in', ['Requested', 'In Production', 'Out for Delivery']),
-        orderBy('requestedAt', 'desc'),
-        limit(50),
-    ) : null, [firestore, isAdmin]);
-    const { data: refillRequests, isLoading: refillRequestsLoading } = useCollection<RefillRequest>(refillRequestsQuery);
+    // Read every request (as before) and filter/sort in the browser. A status filter plus orderBy on a
+    // collection-group query needs a composite index that must be deployed to each database; without it
+    // the query errors and the admin sees no requests at all.
+    const refillRequestsQuery = useMemoFirebase(() => (firestore && isAdmin) ? query(collectionGroup(firestore, 'refillRequests')) : null, [firestore, isAdmin]);
+    const { data: allRefillRequests, isLoading: refillRequestsLoading } = useCollection<RefillRequest>(refillRequestsQuery);
+    const refillRequests = useMemo(() => {
+        const requestedAtMs = (request: RefillRequest) => toDate(request.requestedAt)?.getTime() ?? Number.MAX_SAFE_INTEGER;
+        return (allRefillRequests || [])
+            .filter((request) => request.status !== 'Completed' && request.status !== 'Cancelled')
+            .sort((a, b) => requestedAtMs(b) - requestedAtMs(a));
+    }, [allRefillRequests]);
     
     const allDeliveriesQuery = useMemoFirebase(() => firestore ? collectionGroup(firestore, 'deliveries') : null, [firestore]);
     const { data: allDeliveries, isLoading: allDeliveriesLoading } = useCollection<Delivery>(allDeliveriesQuery);
@@ -232,14 +237,14 @@ export function AdminDashboard({ isAdmin }: { isAdmin: boolean }) {
             </div>
 
             <div className="md:hidden">
-                {(refillRequests || []).filter((request) => request.status !== 'Completed' && request.status !== 'Cancelled').slice(0, 1).map((request) => (
+                {refillRequests.slice(0, 1).map((request) => (
                     <button key={request.id} type="button" onClick={() => {
                         const match = allUsers?.find((user) => user.id === request.userId);
                         if (match) handleOpenUserDetails(match);
                     }} className="flex min-h-[72px] w-full items-center rounded-[28px] bg-[#EEF2F7] px-4 text-left">
                         <span>
                             <b className="block text-[16px]">{request.businessName}</b>
-                            <span className="text-[14px] font-semibold text-[#8A8A94]">{request.volumeContainers ? `${request.volumeContainers} containers` : 'ASAP'}</span>
+                            <span className="text-[14px] font-semibold text-[#8A8A94]">{request.volumeContainers ? `${request.volumeContainers} containers` : 'ASAP'}{refillRequests.length > 1 ? ` · +${refillRequests.length - 1} more` : ''}</span>
                         </span>
                     </button>
                 ))}
@@ -252,7 +257,7 @@ export function AdminDashboard({ isAdmin }: { isAdmin: boolean }) {
             <details className="hidden rounded-[24px] bg-white p-4 md:block">
                 <summary className="cursor-pointer text-[14px] font-bold text-[#8A8A94]">Full month calendar</summary>
                 <div className="pt-4">
-                    <LogisticsCalendar users={allUsers || []} refillRequests={refillRequests || []} />
+                    <LogisticsCalendar users={allUsers || []} refillRequests={refillRequests} />
                 </div>
             </details>
 

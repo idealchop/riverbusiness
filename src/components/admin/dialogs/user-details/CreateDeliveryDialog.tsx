@@ -17,7 +17,8 @@ import { Progress } from '@/components/ui/progress';
 import { AppUser, Delivery } from '@/lib/types';
 import { useAuth, useFirestore, useStorage } from '@/firebase';
 import { useToast } from '@/hooks/use-toast';
-import { doc, getDoc, setDoc, deleteDoc, writeBatch, collection, serverTimestamp } from 'firebase/firestore';
+import { doc, getDoc, getDocs, setDoc, deleteDoc, writeBatch, collection, serverTimestamp, query, where, arrayUnion, Timestamp } from 'firebase/firestore';
+import { OPEN_REFILL_STATUSES, refillRequestsFulfilledByDelivery } from '@/lib/refill-complete';
 import { uploadFileWithProgress } from '@/lib/storage-utils';
 import { datePickerValueForStoredDelivery, manilaCalendarDayIso } from '@/lib/billing-period';
 import { FileText, Trash2 } from 'lucide-react';
@@ -181,9 +182,36 @@ export function CreateDeliveryDialog({ isOpen, onOpenChange, deliveryToEdit, use
                 });
             }
             
+            // A delivered order closes the customer's open refill requests, so the customer can request again.
+            let closedRequests = 0;
+            if (values.status === 'Delivered' && deliveryToEdit?.status !== 'Delivered') {
+                try {
+                    const openSnap = await getDocs(query(
+                        collection(firestore, 'users', user.id, 'refillRequests'),
+                        where('status', 'in', [...OPEN_REFILL_STATUSES]),
+                    ));
+                    const fulfilled = new Set(refillRequestsFulfilledByDelivery(
+                        openSnap.docs.map((d) => ({ id: d.id, ...(d.data() as { status?: unknown; requestedAt?: unknown }) })),
+                        deliveryData.date as string,
+                    ));
+                    openSnap.docs.filter((d) => fulfilled.has(d.id)).forEach((d) => {
+                        batch.update(d.ref, {
+                            status: 'Completed',
+                            statusHistory: arrayUnion({ status: 'Completed', timestamp: Timestamp.now() }),
+                        });
+                        closedRequests += 1;
+                    });
+                } catch (error) {
+                    console.error('Could not close open refill requests:', error);
+                }
+            }
+
             await batch.commit();
             
-            toast({ title: isUpdate ? "Delivery Updated" : "Delivery Created" });
+            toast({
+                title: isUpdate ? "Delivery Updated" : "Delivery Created",
+                description: closedRequests > 0 ? `${closedRequests} open refill request${closedRequests > 1 ? 's' : ''} marked completed.` : undefined,
+            });
             onOpenChange(false);
 
         } catch (error) {
