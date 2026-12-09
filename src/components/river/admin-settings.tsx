@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { ChevronRight, KeyRound, LogOut, Pencil, Smartphone } from 'lucide-react';
 import { doc, updateDoc } from 'firebase/firestore';
-import { EmailAuthProvider, reauthenticateWithCredential, updatePassword } from 'firebase/auth';
+import { changeSignedInPassword, passwordAccountKind } from '@/lib/password-change';
 import { useAuth, useFirestore, useStorage } from '@/firebase';
 import { useToast } from '@/hooks/use-toast';
 import { uploadFileWithProgress } from '@/lib/storage-utils';
@@ -24,6 +24,8 @@ export function AdminAccountSettings({ adminUser, onLogout }: { adminUser: AppUs
   const [currentPassword, setCurrentPassword] = useState('');
   const [nextPassword, setNextPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [passwordSaving, setPasswordSaving] = useState(false);
+  const passwordKind = passwordAccountKind(auth?.currentUser);
   const [pending, startTransition] = useTransition();
 
   useEffect(() => {
@@ -48,22 +50,22 @@ export function AdminAccountSettings({ adminUser, onLogout }: { adminUser: AppUs
   }
 
   async function savePassword() {
-    if (!auth?.currentUser?.email) return;
-    if (nextPassword !== confirmPassword) {
-      toast({ variant: 'destructive', title: 'New passwords do not match' });
-      return;
-    }
+    const current = auth?.currentUser;
+    if (!current || passwordSaving) return;
+    setPasswordSaving(true);
     try {
-      const credential = EmailAuthProvider.credential(auth.currentUser.email, currentPassword);
-      await reauthenticateWithCredential(auth.currentUser, credential);
-      await updatePassword(auth.currentUser, nextPassword);
-      toast({ title: 'Password updated' });
+      const result = await changeSignedInPassword(current, { currentPassword, newPassword: nextPassword, confirmPassword });
+      if (!result.ok) {
+        toast({ variant: 'destructive', title: 'Password update failed', description: result.message });
+        return;
+      }
+      toast({ title: result.added ? 'Password added' : 'Password updated' });
       setPasswordOpen(false);
       setCurrentPassword('');
       setNextPassword('');
       setConfirmPassword('');
-    } catch {
-      toast({ variant: 'destructive', title: 'Password update failed' });
+    } finally {
+      setPasswordSaving(false);
     }
   }
 
@@ -147,13 +149,25 @@ export function AdminAccountSettings({ adminUser, onLogout }: { adminUser: AppUs
           <div className="relative z-[1] w-full max-w-[440px] rounded-t-[28px] bg-white px-5 pb-6 pt-5 sm:rounded-[28px]">
             <button type="button" aria-label="Close" onClick={() => setPasswordOpen(false)} className="absolute right-3 top-3 grid h-9 w-9 place-items-center rounded-full bg-[#F4F4F6] text-lg font-bold">×</button>
             <h2 className="text-[20px] font-extrabold">Update password</h2>
+            {passwordKind === 'no-email' ? (
+              <p className="mt-4 text-[14px] font-semibold text-[#8A8A94]">You sign in with your phone number, so there is no password on this account.</p>
+            ) : (
+            <>
+            {passwordKind === 'password' ? (
+            <>
             <label className="mt-4 block text-[13px] font-bold">Current password</label>
             <input type="password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} autoComplete="current-password" className="mt-1.5 h-12 w-full rounded-[16px] bg-[#F4F4F6] px-3.5 text-[16px] font-semibold outline-none" />
+            </>
+            ) : (
+              <p className="mt-4 text-[14px] font-semibold text-[#8A8A94]">Add a password so you can also sign in with {auth?.currentUser?.email} and a password.</p>
+            )}
             <label className="mt-3 block text-[13px] font-bold">New password</label>
             <input type="password" value={nextPassword} onChange={(event) => setNextPassword(event.target.value)} autoComplete="new-password" className="mt-1.5 h-12 w-full rounded-[16px] bg-[#F4F4F6] px-3.5 text-[16px] font-semibold outline-none" />
             <label className="mt-3 block text-[13px] font-bold">Confirm password</label>
             <input type="password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} autoComplete="new-password" className="mt-1.5 h-12 w-full rounded-[16px] bg-[#F4F4F6] px-3.5 text-[16px] font-semibold outline-none" />
-            <RbButton size="lg" full className="mt-4" onClick={savePassword}>Save password</RbButton>
+            <RbButton size="lg" full className="mt-4" disabled={passwordSaving} onClick={savePassword}>{passwordSaving ? 'Saving…' : passwordKind === 'other-with-email' ? 'Add password' : 'Save password'}</RbButton>
+            </>
+            )}
           </div>
         </div>
       ) : null}

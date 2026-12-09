@@ -5,7 +5,8 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { Bell, ChevronRight, Home, LayoutGrid, MessageCircle, Receipt, Settings, Truck } from 'lucide-react';
 import { doc, updateDoc } from 'firebase/firestore';
-import { EmailAuthProvider, reauthenticateWithCredential, signOut, updatePassword } from 'firebase/auth';
+import { signOut } from 'firebase/auth';
+import { changeSignedInPassword, passwordAccountKind } from '@/lib/password-change';
 import { useCustomerWater } from '@/components/river/customer-provider';
 import { IconButton, ProgressTrack, RbButton, RbCard, Skel, Wordmark } from '@/components/river/ui';
 import { formatNumber, formatPeso } from '@/lib/format-money';
@@ -258,30 +259,29 @@ export function CustomerSettings() {
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [nextEmail, setNextEmail] = useState('');
+  const [passwordSaving, setPasswordSaving] = useState(false);
 
   if (loading || !user) return <CustomerHomeSkeleton />;
 
+  const passwordKind = passwordAccountKind(auth?.currentUser);
+
   async function savePassword() {
-    if (!auth?.currentUser?.email) return;
-    if (newPassword !== confirmPassword) {
-      toast({ variant: 'destructive', title: 'New passwords do not match' });
-      return;
-    }
-    if (newPassword.length < 6) {
-      toast({ variant: 'destructive', title: 'Password must be at least 6 characters' });
-      return;
-    }
+    const current = auth?.currentUser;
+    if (!current || passwordSaving) return;
+    setPasswordSaving(true);
     try {
-      const credential = EmailAuthProvider.credential(auth.currentUser.email, currentPassword);
-      await reauthenticateWithCredential(auth.currentUser, credential);
-      await updatePassword(auth.currentUser, newPassword);
-      toast({ title: 'Password updated' });
+      const result = await changeSignedInPassword(current, { currentPassword, newPassword, confirmPassword });
+      if (!result.ok) {
+        toast({ variant: 'destructive', title: 'Password update failed', description: result.message });
+        return;
+      }
+      toast({ title: result.added ? 'Password added' : 'Password updated' });
       setSheet(null);
       setCurrentPassword('');
       setNewPassword('');
       setConfirmPassword('');
-    } catch {
-      toast({ variant: 'destructive', title: 'Password update failed' });
+    } finally {
+      setPasswordSaving(false);
     }
   }
 
@@ -346,13 +346,25 @@ export function CustomerSettings() {
 
       {sheet === 'password' ? (
         <FieldSheet title="Update password" onClose={() => setSheet(null)}>
+          {passwordKind === 'no-email' ? (
+            <p className="mt-4 text-[14px] font-semibold text-[#8A8A94]">You sign in with your phone number, so there is no password on this account.</p>
+          ) : (
+            <>
+          {passwordKind === 'password' ? (
+            <>
           <label className="mt-4 block text-[13px] font-bold">Current password</label>
           <input value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} type="password" autoComplete="current-password" className="mt-1.5 h-12 w-full rounded-[16px] bg-[#F4F4F6] px-3.5 text-[16px] font-semibold outline-none" />
+            </>
+          ) : (
+            <p className="mt-4 text-[14px] font-semibold text-[#8A8A94]">Add a password so you can also sign in with {auth?.currentUser?.email} and a password.</p>
+          )}
           <label className="mt-3 block text-[13px] font-bold">New password</label>
           <input value={newPassword} onChange={(event) => setNewPassword(event.target.value)} type="password" autoComplete="new-password" className="mt-1.5 h-12 w-full rounded-[16px] bg-[#F4F4F6] px-3.5 text-[16px] font-semibold outline-none" />
           <label className="mt-3 block text-[13px] font-bold">Confirm password</label>
           <input value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} type="password" autoComplete="new-password" className="mt-1.5 h-12 w-full rounded-[16px] bg-[#F4F4F6] px-3.5 text-[16px] font-semibold outline-none" />
-          <RbButton size="lg" full className="mt-4" onClick={savePassword}>Save password</RbButton>
+          <RbButton size="lg" full className="mt-4" disabled={passwordSaving} onClick={savePassword}>{passwordSaving ? 'Saving…' : passwordKind === 'other-with-email' ? 'Add password' : 'Save password'}</RbButton>
+            </>
+          )}
         </FieldSheet>
       ) : null}
       {sheet === 'email' ? (

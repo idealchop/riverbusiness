@@ -357,6 +357,7 @@ export function LoginForm({ devAdminEmails = [] }: { devAdminEmails?: readonly s
           <div className="w-full max-w-[420px] rounded-[28px] bg-white p-6">
             <h2 className="text-2xl font-black tracking-tight text-slate-900">Reset password</h2>
             <p className="mt-2 text-base font-bold text-slate-500">We’ll email a reset link to the address above.</p>
+            {error ? <p className="mt-3 text-sm font-bold text-red-600" role="alert">{error}</p> : null}
             <button type="button" className={`${submitClass} mt-6`} disabled={busy} onClick={resetPassword}>Send reset link</button>
             <button type="button" className="mt-3 min-h-11 w-full text-xs font-black uppercase tracking-widest text-slate-400" onClick={() => setResetOpen(false)}>Cancel</button>
           </div>

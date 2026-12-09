@@ -10,6 +10,7 @@
     "lint": "next lint",
     "typecheck": "tsc --noEmit",
     "test:refill": "node --test tests/refill-complete.test.mjs",
+    "test:password": "node --test tests/password-change.test.mjs",
     "firebase": "firebase",
     "firebase:login": "firebase login",
     "deploy:storage": "firebase deploy --only storage",
