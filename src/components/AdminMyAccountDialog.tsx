@@ -1,7 +1,7 @@
 
 'use client';
 
-import React, { useReducer, useEffect, useTransition } from 'react';
+import React, { useReducer, useEffect, useState, useTransition } from 'react';
 import Image from 'next/image';
 import {
   Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogFooter
@@ -24,7 +24,8 @@ import { Separator } from '@/components/ui/separator';
 import { useToast } from '@/hooks/use-toast';
 import { useFirestore, useAuth, useStorage } from '@/firebase';
 import { doc, updateDoc } from 'firebase/firestore';
-import { EmailAuthProvider, reauthenticateWithCredential, signOut, updatePassword } from 'firebase/auth';
+import { signOut } from 'firebase/auth';
+import { changeSignedInPassword, passwordAccountKind } from '@/lib/password-change';
 import type { AppUser } from '@/lib/types';
 import { KeyRound, Edit, Trash2, Upload, LogOut, EyeOff, Eye, Pencil } from 'lucide-react';
 import { useRouter } from 'next/navigation';
@@ -161,20 +162,27 @@ export function AdminMyAccountDialog({ adminUser, isOpen, onOpenChange }: AdminM
     }
   };
 
+  const [passwordSaving, setPasswordSaving] = useState(false);
+  const passwordKind = passwordAccountKind(auth?.currentUser);
+
   const handlePasswordChange = async () => {
-    if (!auth?.currentUser?.email) return;
-    if (state.newPassword !== state.confirmPassword) {
-      toast({ variant: "destructive", title: "Error", description: "New passwords do not match." });
-      return;
-    }
+    const current = auth?.currentUser;
+    if (!current || passwordSaving) return;
+    setPasswordSaving(true);
     try {
-      const credential = EmailAuthProvider.credential(auth.currentUser.email, state.currentPassword);
-      await reauthenticateWithCredential(auth.currentUser, credential);
-      await updatePassword(auth.currentUser, state.newPassword);
-      toast({ title: "Password Updated", description: "Your password has been changed successfully." });
+      const result = await changeSignedInPassword(current, {
+        currentPassword: state.currentPassword,
+        newPassword: state.newPassword,
+        confirmPassword: state.confirmPassword,
+      });
+      if (!result.ok) {
+        toast({ variant: "destructive", title: "Password Update Failed", description: result.message });
+        return;
+      }
+      toast({ title: result.added ? "Password Added" : "Password Updated", description: "Your password has been changed successfully." });
       dispatch({ type: 'RESET_PASSWORD_FORM' });
-    } catch (error) {
-      toast({ variant: "destructive", title: "Password Update Failed", description: "The current password you entered is incorrect." });
+    } finally {
+      setPasswordSaving(false);
     }
   };
 
@@ -360,13 +368,21 @@ export function AdminMyAccountDialog({ adminUser, isOpen, onOpenChange }: AdminM
             <DialogTitle>Update Password</DialogTitle>
           </DialogHeader>
           <div className="space-y-4 py-4">
-            <div className="relative">
+            {passwordKind === 'no-email' ? (
+            <p className="text-sm text-muted-foreground">You sign in with your phone number, so there is no password on this account.</p>
+          ) : (
+          <>
+          {passwordKind === 'password' ? (
+          <div className="relative">
                 <Label htmlFor="current-password-admin">Current Password</Label>
                 <Input id="current-password-admin" type={state.showCurrentPassword ? 'text' : 'password'} value={state.currentPassword} onChange={(e) => dispatch({type: 'SET_PASSWORD_FIELD', payload: {field: 'current', value: e.target.value}})} />
                 <Button size="icon" variant="ghost" className="absolute right-1 top-7 h-8 w-8" onClick={() => dispatch({type: 'TOGGLE_PASSWORD_VISIBILITY', payload: 'current'})}>
                     {state.showCurrentPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                 </Button>
             </div>
+          ) : (
+            <p className="text-sm text-muted-foreground">Add a password so you can also sign in with your email and a password.</p>
+          )}
             <div className="relative">
                 <Label htmlFor="new-password-admin">New Password</Label>
                 <Input id="new-password-admin" type={state.showNewPassword ? 'text' : 'password'} value={state.newPassword} onChange={(e) => dispatch({type: 'SET_PASSWORD_FIELD', payload: {field: 'new', value: e.target.value}})} />
@@ -381,10 +397,12 @@ export function AdminMyAccountDialog({ adminUser, isOpen, onOpenChange }: AdminM
                     {state.showConfirmPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                 </Button>
             </div>
+          </>
+          )}
           </div>
           <DialogFooter>
             <Button variant="secondary" onClick={() => dispatch({ type: 'SET_PASSWORD_DIALOG', payload: false })}>Cancel</Button>
-            <Button onClick={handlePasswordChange}>Change Password</Button>
+            <Button onClick={handlePasswordChange} disabled={passwordSaving || passwordKind === 'no-email'}>{passwordSaving ? 'Saving…' : passwordKind === 'other-with-email' ? 'Add Password' : 'Change Password'}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

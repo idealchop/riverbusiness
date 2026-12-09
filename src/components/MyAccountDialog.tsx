@@ -27,7 +27,8 @@ import { Separator } from '@/components/ui/separator';
 import { useToast } from '@/hooks/use-toast';
 import { useFirestore, useStorage, useAuth, useCollection, useMemoFirebase } from '@/firebase';
 import { doc, updateDoc, collection, Timestamp, deleteField, addDoc, serverTimestamp, query, orderBy, where, limit } from 'firebase/firestore';
-import { EmailAuthProvider, reauthenticateWithCredential, updatePassword, User as AuthUser } from 'firebase/auth';
+import { User as AuthUser } from 'firebase/auth';
+import { changeSignedInPassword, passwordAccountKind } from '@/lib/password-change';
 import type { AppUser, Payment, Delivery, SanitationVisit, ComplianceReport, Transaction, PaymentOption, TopUpRequest, ImagePlaceholder } from '@/lib/types';
 import { format, startOfMonth, addMonths, subMonths, isAfter, isSameDay } from 'date-fns';
 import { billingRangeFromPeriodLabel, consumptionCharge, deliveriesInRange, deliveryLiters, manilaMonthLabel, manilaMonthRange, manilaParts, periodLabelFromText, previousManilaMonth, roundMoney } from '@/lib/billing-period';
@@ -1138,24 +1139,27 @@ export function MyAccountDialog({ user, authUser, paymentHistory, paymentsLoadin
     }
   };
 
+  const [passwordSaving, setPasswordSaving] = useState(false);
+  const passwordKind = passwordAccountKind(authUser);
+
   const handlePasswordChange = async () => {
-    if (!authUser?.email) return;
-    if (state.newPassword !== state.confirmPassword) {
-      toast({ variant: "destructive", title: "Error", description: "New passwords do not match." });
-      return;
-    }
-    if (state.newPassword.length < 6) {
-      toast({ variant: "destructive", title: "Error", description: "Password must be at least 6 characters long." });
-      return;
-    }
+    const current = authUser;
+    if (!current || passwordSaving) return;
+    setPasswordSaving(true);
     try {
-      const credential = EmailAuthProvider.credential(authUser.email, state.currentPassword);
-      await reauthenticateWithCredential(authUser, credential);
-      await updatePassword(authUser, state.newPassword);
-      toast({ title: "Password Updated", description: "Your password has been changed successfully." });
+      const result = await changeSignedInPassword(current, {
+        currentPassword: state.currentPassword,
+        newPassword: state.newPassword,
+        confirmPassword: state.confirmPassword,
+      });
+      if (!result.ok) {
+        toast({ variant: "destructive", title: "Password Update Failed", description: result.message });
+        return;
+      }
+      toast({ title: result.added ? "Password Added" : "Password Updated", description: "Your password has been changed successfully." });
       dispatch({ type: 'RESET_PASSWORD_FORM' });
-    } catch (error) {
-      toast({ variant: "destructive", title: "Password Update Failed", description: "The current password you entered is incorrect or the new password is too weak." });
+    } finally {
+      setPasswordSaving(false);
     }
   };
 
@@ -1797,13 +1801,21 @@ export function MyAccountDialog({ user, authUser, paymentHistory, paymentsLoadin
             <DialogTitle>Update Password</DialogTitle>
           </DialogHeader>
           <div className="space-y-4 py-4">
-            <div className="relative">
+            {passwordKind === 'no-email' ? (
+            <p className="text-sm text-muted-foreground">You sign in with your phone number, so there is no password on this account.</p>
+          ) : (
+          <>
+          {passwordKind === 'password' ? (
+          <div className="relative">
                 <Label htmlFor="current-password">Current Password</Label>
                 <Input id="current-password" type={state.showCurrentPassword ? 'text' : 'password'} value={state.currentPassword} onChange={(e) => dispatch({type: 'SET_PASSWORD_FIELD', payload: {field: 'current', value: e.target.value}})} />
                 <Button size="icon" variant="ghost" className="absolute right-1 top-7 h-8 w-8" onClick={() => dispatch({type: 'TOGGLE_PASSWORD_VISIBILITY', payload: 'current'})}>
                     {state.showCurrentPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                 </Button>
             </div>
+          ) : (
+            <p className="text-sm text-muted-foreground">Add a password so you can also sign in with your email and a password.</p>
+          )}
             <div className="relative">
                 <Label htmlFor="new-password">New Password</Label>
                 <Input id="new-password" type={state.showNewPassword ? 'text' : 'password'} value={state.newPassword} onChange={(e) => dispatch({type: 'SET_PASSWORD_FIELD', payload: {field: 'new', value: e.target.value}})} />
@@ -1818,10 +1830,12 @@ export function MyAccountDialog({ user, authUser, paymentHistory, paymentsLoadin
                     {state.showConfirmPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                 </Button>
             </div>
+          </>
+          )}
           </div>
           <DialogFooter>
             <Button variant="secondary" onClick={() => dispatch({ type: 'SET_PASSWORD_DIALOG', payload: false })}>Cancel</Button>
-            <Button onClick={handlePasswordChange}>Change Password</Button>
+            <Button onClick={handlePasswordChange} disabled={passwordSaving || passwordKind === 'no-email'}>{passwordSaving ? 'Saving…' : passwordKind === 'other-with-email' ? 'Add Password' : 'Change Password'}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

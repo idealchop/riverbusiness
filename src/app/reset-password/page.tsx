@@ -79,6 +79,7 @@ function ResetPasswordComponent() {
     if (status !== 'idle' || !oobCode || !auth) {
       return;
     }
+    setErrorMessage('');
     
     try {
       await confirmPasswordReset(auth, oobCode, data.password);
@@ -86,6 +87,10 @@ function ResetPasswordComponent() {
     } catch (error: any) {
       if (error.code === 'auth/invalid-action-code') {
         setErrorMessage('This password reset link is invalid or has expired. Please request a new one.');
+      } else if (error.code === 'auth/weak-password' || error.code === 'auth/password-does-not-meet-requirements') {
+        setErrorMessage('That password is too weak. Use at least 6 characters.');
+        setStatus('idle');
+        return;
       } else {
         setErrorMessage('Failed to reset password. Please try again.');
       }
@@ -136,6 +141,7 @@ function ResetPasswordComponent() {
       </CardHeader>
       <CardContent>
         <form onSubmit={handleSubmit(onSubmit)} className="grid gap-4">
+          {errorMessage ? <p className="text-sm text-destructive" role="alert">{errorMessage}</p> : null}
           <div className="relative grid gap-2">
             <Label htmlFor="password">New Password</Label>
             <Input
